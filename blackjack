@@ -1,0 +1,499 @@
+// Black Jack for C
+// Kelly Trice
+
+
+#include <stdio.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <time.h>
+#include <windows.h>
+#include <string.h>
+
+
+// Constants
+#define NUMDECKS 1
+#define NUMCARDSPERDECK 52
+#define NUMSUITS 4
+#define NUMCARDSPERSUIT 13
+#define MAX_HANDS 10                // Maximum number of times a player can split in one round
+
+
+// Suit symbols
+#define SUIT_SPADE "\xE2\x99\xA0\0"
+#define SUIT_HEART "\xE2\x99\xA5\0"
+#define SUIT_DIAMOND "\xE2\x99\xA6\0"
+#define SUIT_CLUB "\xE2\x99\xA3\0"
+
+
+// Global variables
+char *suit[] = {SUIT_HEART, SUIT_DIAMOND, SUIT_CLUB, SUIT_SPADE};
+char *rank[] = {"A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"};
+int balance;                  // Player's total wallet
+int bet;                    // Amount placed on the current round
+int total_hand;             // Cumulative base value of player's cards
+int total_dealer_hand;      // Cumulative base value of dealer's cards
+int best_score;             // Player's score
+int dealer_best_score;      // Dealer's score
+int cards_picked;           // Numbers of cards picked up
+
+// Structures
+struct Card {
+
+    char suit[4];
+    char rank[3];
+    int count;              // Number of copies of this card still available
+    int value1;             // Value of the cards
+    int value2;             // For cards that have two potential values (Aces)
+    int hit_card;           // Stores the value of the card selected by choosing hit
+    int dealer_new_card;    // The dealer keeps pulling cards from the deck until it reaches a score of at least 17
+
+};
+
+
+// Declare deck
+struct Card deck[NUMCARDSPERDECK];
+
+// Multi-hand management
+int hand_totals[MAX_HANDS];         // Number of splits, 0 represents the hand before the split, 1 represents the hand after the first split, and so on
+bool hand_aces[MAX_HANDS];          // Tracks if a hand contains an ace
+int hand_bets[MAX_HANDS];           // Tracks the bet on a specific hand
+int hand_count = 1;                 // A counter for the number of active hands   
+
+
+// Resets all cards to be used again - "shuffling deck"
+void shuffle_deck() {
+    int i = 0;
+
+    for(i = 0; i < NUMCARDSPERDECK; i++)
+    {
+        deck[i].count = NUMDECKS;
+    }
+
+    printf("Shuffling...\n");
+    Sleep(1000);
+
+}
+
+
+// User chooses how much money they want to balance in the game
+void choose_wallet() {
+
+    bool done = false;
+
+    printf("How many dollars do you want to play with?\n");
+    fflush(stdout);
+    Sleep(1000);
+
+    while (!done) {
+        printf("Enter amount: \n");
+        fflush(stdout);
+        Sleep(1000);
+
+        if (scanf("%d", &balance) != 1) {
+            // Clear if the user enters characters
+            while (getchar() != '\n');
+            printf("Invalid input. Enter a valid dollar amount.\n");
+            fflush(stdout);
+            Sleep(1000);
+
+            int c;
+            while ((c = getchar()) != '\n' && c != EOF); 
+            
+            fflush(stdout);
+            Sleep(500);
+
+        }
+        else if (balance <= 0) {
+
+            printf("You need to have at least $1 to play.\n");
+            fflush(stdout);
+            Sleep(1000);
+
+        }
+        else {
+
+            printf("Good luck! Here are your chips ($%d).\n", balance);
+            fflush(stdout);
+            Sleep(1000);
+            while (getchar() != '\n');
+
+            done = true;
+
+        }
+    }
+}
+
+// Initializing deck
+void init_deck() {
+
+    int i = 0;
+
+    for (int s = 0; s < NUMSUITS; s++) {
+        for (int r = 0; r < NUMCARDSPERSUIT; r++) {
+
+            deck[i].count = NUMDECKS;
+            strcpy(deck[i].rank, rank[r]);
+            strcpy(deck[i].suit, suit[s]);
+
+            // Values of cards
+            if (r == 0) { // Ace
+                deck[i].value1 = 1;
+                deck[i].value2 = 11;
+            }
+            else if (r >= 10) { // Jack, Queen, King
+                deck[i].value1 = 10;
+                deck[i].value2 = 10;
+            }
+            else { // 2-10 cards
+                deck[i].value1 = r + 1;
+                deck[i].value2 = r + 1;
+            }
+
+            i++;
+
+        }
+    }
+}
+
+
+// Randomly selects a card
+struct Card get_card() {
+    int random_card = 0;
+    static int cards_dealt = 0;
+
+    // When 70% of the deck has been used, the deck is shuffled again
+    if (cards_dealt >= 0.7 * NUMDECKS * NUMCARDSPERDECK) {
+
+        shuffle_deck();
+        cards_dealt = 0;
+
+    }
+
+    while (true)
+    {
+
+        random_card = rand() % NUMCARDSPERDECK;
+
+        // If the card is still available, mark down one use of it
+        // If the count reaches 0, the card can no longer be used
+        if (deck[random_card].count > 0)
+        {
+            
+            deck[random_card].count--;
+            cards_dealt++;
+            break; // Once card is found, exit loop
+
+        }
+    }
+    return deck[random_card];
+}
+
+
+// Helper function to decide which ace value is better
+int get_best_total(int current_hand_total, bool has_ace) {
+
+    if (has_ace && (current_hand_total + 10 <= 21)) {
+        return current_hand_total + 10;
+    }
+    return current_hand_total;
+
+}
+
+
+// Adds a card to the users hand
+void choose_hit() {
+
+    // Hit card is chosen from deck
+    struct Card hit_card = get_card();
+    cards_picked += 1;
+
+    // Prints the card that is randomly chosen
+    printf("%s%s\n", 
+    hit_card.rank, 
+    hit_card.suit);
+    fflush(stdout);
+    Sleep(1000);
+
+    total_hand = total_hand + hit_card.value1;
+
+    // Check for aces
+    bool player_has_ace = (strcmp(hit_card.rank, "A") == 0);
+
+    // Get best score
+    best_score = get_best_total(total_hand, player_has_ace);
+
+    // Prints score
+    printf("Your updated score: %d\n", best_score);
+    fflush(stdout);
+    Sleep(1000);
+
+    if (best_score == 21) {
+        printf("Blackjack!\n");
+        Sleep(1000);
+    }
+    else if (best_score > 21) {
+        printf("Bust! Dealer wins.\n", dealer_best_score, best_score);
+        Sleep(1000);
+    }
+
+}
+
+// Reveals the dealers hand and assess if the user won or not
+void choose_stand() {
+
+    printf("Dealer's score: %d\n", dealer_best_score);
+    Sleep(1000);
+
+    while (dealer_best_score < 17) {
+
+        struct Card dealer_new_card = get_card();
+        total_dealer_hand = total_dealer_hand + dealer_new_card.value1;
+
+        bool dealer_has_ace = (strcmp(dealer_new_card.rank, "A") == 0);
+        dealer_best_score = get_best_total(total_dealer_hand, dealer_has_ace);
+
+        printf("Dealer draws %s%s. New score: %d\n", dealer_new_card.rank, dealer_new_card.suit, dealer_best_score);
+        Sleep(1000);
+    }
+
+    if (dealer_best_score > 21) {
+        printf("Dealer busts! You win!\n");
+        Sleep(1000);
+        balance += bet;
+    }
+    else if (dealer_best_score > best_score) {
+        printf("Dealer's score of %d beats your score of %d. Dealer wins.\n", dealer_best_score, best_score);
+        Sleep(1000);
+        balance -= bet;
+    }
+    else if (dealer_best_score == best_score) {
+        printf("Tie. Your bet will be returned to your wallet.\n");
+        Sleep(1000);
+    }
+    else {
+        printf("Your %d beats the Dealer's %d. You win!\n", best_score, dealer_best_score);
+        Sleep(1000);
+        balance += bet;
+    }
+}
+
+
+// Starts or ends the game
+void play_game() {
+    bool done = false;
+
+    while (!done) {
+        char play_button;
+        printf("Do you want to play a round? Y/N \n");
+        scanf(" %c", &play_button);
+
+        if (play_button == 'Y' || play_button == 'y') {
+            bool done = false;
+            printf("Current wallet: %d | Enter bet: \n", balance);
+            fflush(stdout);
+            Sleep(1000);
+    
+            while (!done) {
+                if (scanf("%d", &bet) != 1) {
+                    while (getchar() != '\n');
+                    printf("Invalid input. Enter a valid dollar amount.\n");
+                    fflush(stdout);
+                    Sleep(1000);
+                } else if (bet <= 0) {
+                    printf("You need to bet at least $1 to play.\n");
+                    fflush(stdout);
+                    Sleep(1000);
+                } else if (bet > balance) {
+                    printf("You cannot bet more than your balance.\n");
+                    fflush(stdout);
+                    Sleep(1000);
+                } else {
+                    printf("Accepted! You are betting $%d.\n", bet);
+                    fflush(stdout);
+                    Sleep(1000);
+                    done = true;
+                    while (getchar() != '\n');
+                }
+            }
+
+            // Selecting cards
+            struct Card p1 = get_card();
+            struct Card p2 = get_card();
+            struct Card d1 = get_card();
+            struct Card d2 = get_card();
+
+
+            printf("Welcome to Black Jack. Here are your cards.\n");
+            Sleep(1000);
+            cards_picked = 2;
+
+            // Prints the cards that are randomly chosen
+            printf("%s%s\n", p1.rank, p1.suit);
+            Sleep(1000);
+            printf("%s%s\n", p2.rank, p2.suit);
+            Sleep(1000);
+
+            // Multi-hand set up
+            hand_count = 1;
+            hand_totals[0] = p1.value1 + p2.value1;
+            hand_aces[0] = (strcmp(p1.rank, "A") == 0 || strcmp(p2.rank, "A") == 0);
+            hand_bets[0] = bet;
+
+            total_hand = p1.value1 + p2.value1;                                                 // Gets sum of total card values
+            bool player_has_ace = (strcmp(p1.rank, "A") == 0 || strcmp(p2.rank, "A") == 0);     // Checks for aces
+            best_score = get_best_total(total_hand, player_has_ace);                            // Get best score
+            printf("Your score: %d\n", best_score);                                             // Prints score
+            Sleep(1000);
+
+            // Dealer setup
+            printf("Here is the dealer's visible card.\n");
+            Sleep(1000);
+
+            printf("%s%s\n", d1.rank, d1.suit);
+            Sleep(1000);
+
+            total_dealer_hand = d1.value1 + d2.value1;                                          // Gets sum of total dealer card values
+            bool dealer_has_ace = (strcmp(d1.rank, "A") == 0 || strcmp(d2.rank, "A") == 0);     // Checks for aces
+            dealer_best_score = get_best_total(total_dealer_hand, dealer_has_ace);              // Gets best score for the dealer
+
+            printf("One of the dealer's cards is left hidden.\n");
+            Sleep(1000);
+
+            // Player's turn
+            for (int i = 0; i < hand_count; i++) {
+                bool player_turn = true;
+                cards_picked = 2;
+
+                total_hand = hand_totals[i];
+                best_score = get_best_total(total_hand, hand_aces[i]);
+
+                while (player_turn && best_score < 21) {
+                    printf("Hand: %d | Score: %d | Bet: %d\n", i+1, best_score, hand_bets[i]);
+                    Sleep(1000);
+                    char choice;
+
+                    bool can_split = (cards_picked == 2 && (total_hand / 2 == p1.value1 || total_hand / 2 == p2.value1) && balance >= hand_bets[i] && hand_count <= MAX_HANDS);
+
+                    if (can_split) {
+                        printf("Do you want to (H)it, (S)tand, (D)ouble down, or s(P)lit?\n");
+                        Sleep(1000);
+                    }
+                    else if (cards_picked == 2 && balance >= bet) {
+                        printf("Do you want to (H)it, (S)tand, or (D)ouble down?\n");
+                        Sleep(1000);
+                    } else {
+                        printf("Do you want to (H)it or (S)tand?\n");
+                        Sleep(1000);
+                    }
+                    scanf(" %c", &choice);
+
+                    if (choice == 'D' || choice == 'd') {
+                        if (cards_picked == 2 && balance >= (bet * 2)) {
+                            bet *= 2;
+                            struct Card double_card = get_card();
+                            total_hand += double_card.value1;
+                            if (strcmp(double_card.rank, "A") == 0) player_has_ace = true;
+                            best_score = get_best_total(total_hand, player_has_ace);
+
+                            printf("Double Down card: %s%s | New score: %d\n", double_card.rank, double_card.suit, best_score);
+                            Sleep(1000);
+                                if (best_score <= 21) {
+                                    choose_stand();
+                                } else {
+                                    printf("Bust! Dealer wins.\n");
+                                    Sleep(1000);
+                                    balance -= bet;
+                                }
+                                player_turn = false;
+                        } else {
+                            printf("Not enough funds to double down.\n");
+                            Sleep(1000);
+                        }
+                    }
+                    else if (choice == 'P' || choice == 'p') {
+                        if (balance >= bet) {
+                            printf("Splitting your hand now...");
+                            Sleep(1000);
+                            balance -= hand_bets[i];
+                            printf("Player balance: %d\n", balance);
+                            Sleep(1000);
+
+                            // Divide current total in half
+                            int split_val = hand_totals[i] / 2;
+                            hand_totals[i] = split_val;             // Current hand becomes one card
+
+                            // Second card is reassigned to a new hand
+                            hand_totals[hand_count] = split_val;
+                            hand_bets[hand_count] = hand_bets[i];
+                            hand_aces[hand_count] = hand_aces[i];
+                            hand_count++;
+
+                            struct Card next_c = get_card();
+                            printf("Hand %d receives: %s%s\n", i + 1, next_c.rank, next_c.suit);
+                            Sleep(1000);
+                            total_hand += next_c.value1;
+                            if (strcmp(next_c.rank, "A") == 0) hand_aces[i] = true;
+                            best_score = get_best_total(total_hand, hand_aces[i]);
+                            printf("New score: %d\n", best_score);
+                            Sleep(1000);
+
+                        } else {
+                            printf("Insufficient funds.\n");
+                            Sleep(1000);
+                        }
+                    }                  
+                    else if (choice == 'H' || choice == 'h') {
+                        choose_hit();
+                            if (best_score > 21) player_turn = false;
+                    }
+                    else if (choice == 'S' || choice == 's') {
+                        choose_stand();
+                        player_turn = false;
+                    }
+                }   
+            }        
+
+            // Resets values for the next round
+            total_hand = 0;
+            total_dealer_hand = 0;
+            best_score = 0;
+            dealer_best_score = 0;            
+
+        }
+        else if (play_button == 'N' || play_button == 'n') {
+            printf("Final balance: %d\n", balance);
+            Sleep(1000);
+            printf("Goodbye.\n");
+            done = true;
+        }
+        else {
+            printf("Please type Y or N.\n");
+        }
+
+        if (balance <= 0) {
+
+            done = true;
+            printf("You are broke. Game over!\n");
+            Sleep(1000);
+
+        }
+    }
+}
+
+
+int main() {
+  
+    SetConsoleOutputCP(CP_UTF8);
+    printf("PROGRAM STARTED SUCCESSFULLY\n");
+    fflush(stdout);
+
+
+    srand(time(NULL));
+    
+    init_deck();
+    choose_wallet();
+    play_game();
+
+    return 0;
+
+}
